@@ -853,5 +853,27 @@
       "time_ms": 766624,
       "guesses": 1
     }
+  ],
+  "20261212": [
+    {
+      "name": "ANDREA",
+      "time_ms": 6850,
+      "guesses": 1
+    },
+    {
+      "name": "PUZTAM",
+      "time_ms": 20135,
+      "guesses": 1
+    },
+    {
+      "name": "BRYT",
+      "time_ms": 28576,
+      "guesses": 1
+    },
+    {
+      "name": "JIMBO",
+      "time_ms": 49919,
+      "guesses": 1
+    }
   ]
 }
