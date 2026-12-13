@@ -875,5 +875,22 @@
       "time_ms": 49919,
       "guesses": 1
     }
+  ],
+  "20261213": [
+    {
+      "name": "KEVIN",
+      "time_ms": 8295,
+      "guesses": 1
+    },
+    {
+      "name": "JIMBO",
+      "time_ms": 19440,
+      "guesses": 1
+    },
+    {
+      "name": "SLOGU",
+      "time_ms": 7500367,
+      "guesses": 1
+    }
   ]
 }
