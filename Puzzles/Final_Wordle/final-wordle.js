@@ -1,19 +1,7 @@
 ﻿let WORDS = [];
 let VALID_GUESSES = new Set();
-let ALL_WORDS = []; // WORDS ∪ VALID_GUESSES, deduped once words load — used by every generatePuzzle() call
+let ALL_WORDS = []; // WORDS ∪ VALID_GUESSES, deduped once words load
 
-
-const SCORE_DARK         = 0.1;
-const SCORE_DARK_VOWEL   = 3;
-const SCORE_GREEN        = 15;
-const SCORE_YELLOW       = 5;
-const SCORE_YELLOW_VOWEL = 8;
-const SCORE_YELLOW_EXTRA = 3; // each yellow occurrence of a letter beyond its first
-const SCORE_ALL_REVEALED = 50; // flat bonus once every letter in the answer is confirmed present (green or yellow)
-const VOWELS = new Set(['a', 'e', 'i', 'o', 'u']);
-const MAX_PUZZLE_SCORE_DAILY = 35; // daily challenge: harder ceiling, one shot a day
-const MAX_PUZZLE_SCORE_FREE = 60;  // free play: looser ceiling, higher throughput
-const MAX_TRIES_PER_WORD = 1500; // guess-path attempts on one answer before giving up and moving to a new word
 
 // Templates for the "copy score" share button — {score} is replaced with a mode-appropriate
 // formatted string (a time like "1:23.4" for Daily, "N words" for Free Play). Add more freely.
@@ -32,189 +20,6 @@ const SHARE_PHRASES = [
 function buildShareText(scoreText) {
   const template = SHARE_PHRASES[Math.floor(Math.random() * SHARE_PHRASES.length)];
   return template.replace('{score}', scoreText) + '\n' + location.href;
-}
-
-
-function seededRng(seed) {
-  let s = seed % 2147483647;
-  if (s <= 0) s += 2147483646;
-  return () => { s = s * 16807 % 2147483647; return (s - 1) / 2147483646; };
-}
-
-function getDayKey() {
-  const d = new Date(Date.now() - 5 * 60 * 60 * 1000); // UTC-5 (EST)
-  return d.getUTCFullYear() * 10000 + (d.getUTCMonth() + 1) * 100 + d.getUTCDate();
-}
-
-function dayKeyToDate(dayKey) {
-  const y = Math.floor(dayKey / 10000);
-  const m = Math.floor((dayKey % 10000) / 100);
-  const d = dayKey % 100;
-  return new Date(Date.UTC(y, m - 1, d));
-}
-
-function dateToDayKey(date) {
-  return date.getUTCFullYear() * 10000 + (date.getUTCMonth() + 1) * 100 + date.getUTCDate();
-}
-
-function addDays(dayKey, delta) {
-  const date = dayKeyToDate(dayKey);
-  date.setUTCDate(date.getUTCDate() + delta);
-  return dateToDayKey(date);
-}
-
-function getDaySeed() {
-  // Multiply by a large prime so consecutive days produce seeds ~48271 apart,
-  // preventing the fallback loop from landing on an adjacent day's starting seed.
-  const n = getDayKey();
-  let h = (n * 48271) % 2147483647;
-  return h <= 0 ? h + 2147483646 : h;
-}
-
-function scoreGuess(guess, answer) {
-  const res = Array(5).fill('dark');
-  const pool = [...answer];
-  const used = Array(5).fill(false);
-  for (let i = 0; i < 5; i++) if (guess[i] === answer[i]) { res[i] = 'green'; used[i] = true; }
-  for (let i = 0; i < 5; i++) {
-    if (res[i] === 'green') continue;
-    for (let j = 0; j < 5; j++) {
-      if (!used[j] && guess[i] === pool[j]) { res[i] = 'yellow'; used[j] = true; break; }
-    }
-  }
-  return res;
-}
-
-function filterWords(words, guess, result) {
-  return words.filter(w => scoreGuess(guess, w).every((c, i) => c === result[i]));
-}
-
-// candidates: the full remaining-answer set, used to score how well a guess splits them.
-// guessPool: the words allowed to be picked AS the guess (excludes the true answer during
-// generation, so a disambiguating clue guess can never spoil the board by being the answer).
-function bestGuess(candidates, guessPool, rng) {
-  if (guessPool.length === 0) guessPool = candidates;
-  if (guessPool.length <= 2) return guessPool[0];
-  const sample = guessPool.filter(() => rng() < 10 / guessPool.length);
-  const pool = sample.length >= 2 ? sample : guessPool.slice(0, 2);
-  let best = pool[0], bestScore = Infinity;
-  for (const g of pool) {
-    const buckets = {};
-    for (const c of candidates) { const k = scoreGuess(g, c).join(''); buckets[k] = (buckets[k] || 0) + 1; }
-    const s = Math.max(...Object.values(buckets));
-    if (s < bestScore || (s === bestScore && guessPool.includes(g))) { bestScore = s; best = g; }
-  }
-  return best;
-}
-
-function generatePuzzle(seed, forcedAnswer) {
-  const rng = seededRng(seed);
-  // Always draw this, even when forcedAnswer overrides it: skipping it would shift
-  // firstGuess into the position of a seed's near-frozen first draw (see seededRng),
-  // collapsing sticky retries onto the same guess path instead of varying it.
-  const drawnAnswer = WORDS[Math.floor(rng() * WORDS.length)];
-  const answer = forcedAnswer || drawnAnswer;
-  const starters = ['crane','slate','audio','raise','stare','stern','cloud','plant'];
-  // Exclude the answer from the words that can be PICKED as a guess (starter or otherwise)
-  // so a clue row can never literally spell out the answer before the player's typed a thing.
-  const starterPool = starters.filter(w => w !== answer);
-  const firstGuess = starterPool[Math.floor(rng() * starterPool.length)] || starters[0];
-  // Solve against the full valid-guess pool, not just WORDS: narrowing only within WORDS
-  // can land on a candidate that's unique among answers but still matched by some other
-  // valid guess, which isn't actually a solvable one-answer puzzle.
-  let remaining = [...ALL_WORDS];
-  // Free-mode guessing, not hard-mode: guesses can be ANY valid word, not just ones
-  // consistent with clues revealed so far. Hoisted since it's the same set on every
-  // iteration (only the answer is excluded, and that's fixed for this call).
-  const freeGuessPool = ALL_WORDS.filter(w => w !== answer);
-  const guesses = [], results = [];
-  let attempts = 0;
-  while (remaining.length > 1) {
-    const g = attempts === 0 ? firstGuess : bestGuess(remaining, freeGuessPool, rng);
-    const r = scoreGuess(g, answer);
-    guesses.push(g); results.push(r);
-    remaining = filterWords(remaining, g, r);
-    attempts++;
-  }
-  const uniqueAcrossAll = remaining.length === 1 && remaining[0] === answer;
-  return { answer, guesses, results, uniqueAcrossAll };
-}
-
-// Scored per DISTINCT LETTER (like the keyboard's aggregated state), not per tile: a letter
-// guessed gray five times across five rows still only counts once. Green beats yellow beats
-// dark, same priority the keyboard highlighting uses. Yellow escalates with repeat occurrences
-// (each extra yellow reveal of the same letter tells the player it repeats in the answer);
-// green escalates too, but board-wide across CONFIRMED POSITIONS rather than per letter: the
-// 1st confirmed position costs 15, the 2nd costs 30, the 3rd costs 45, and so on (triangular),
-// so a double letter fully revealed (e.g. both L's in LEVEL — 2 positions) or any second green
-// elsewhere on the board gets sharply more expensive than the first.
-function scorePuzzle(guesses, results, answer) {
-  const letterStatus = {};
-  const yellowCounts = {};
-  const greenColumns = {};
-  for (let r = 0; r < guesses.length; r++) {
-    for (let c = 0; c < 5; c++) {
-      const l = guesses[r][c], s = results[r][c];
-      if (s === 'yellow') yellowCounts[l] = (yellowCounts[l] || 0) + 1;
-      if (s === 'green') (greenColumns[l] || (greenColumns[l] = new Set())).add(c);
-      if (!letterStatus[l] || letterStatus[l] === 'dark' || (letterStatus[l] === 'yellow' && s === 'green')) {
-        letterStatus[l] = s;
-      }
-    }
-  }
-  let total = 0;
-  let revealedLetterCount = 0;
-  const allGreenColumns = new Set();
-  for (const l in letterStatus) {
-    const isVowel = VOWELS.has(l);
-    const status = letterStatus[l];
-    if (status === 'green') {
-      for (const c of greenColumns[l]) allGreenColumns.add(c);
-      revealedLetterCount++;
-    } else if (status === 'dark') {
-      total += isVowel ? SCORE_DARK_VOWEL : SCORE_DARK;
-    } else {
-      const extra = (yellowCounts[l] || 1) - 1;
-      total += (isVowel ? SCORE_YELLOW_VOWEL : SCORE_YELLOW) + extra * SCORE_YELLOW_EXTRA;
-      revealedLetterCount++;
-    }
-  }
-  const n = allGreenColumns.size;
-  total += SCORE_GREEN * n * (n + 1) / 2; // 1st green=15, 2nd=+30 (45 total), 3rd=+45 (90 total), ...
-  // Every letter in the answer confirmed present (green OR yellow) means the whole word is
-  // pinned down to an anagram search, even with zero greens on the board — just as much a
-  // giveaway as seeing every position directly, so it gets the same flat penalty.
-  if (revealedLetterCount >= new Set(answer).size) total += SCORE_ALL_REVEALED;
-  return total;
-}
-
-function isPuzzleAccepted(puzzle, maxScore) {
-  return puzzle.uniqueAcrossAll &&
-    !(puzzle.guesses.length > 0 && puzzle.guesses[puzzle.guesses.length - 1] === puzzle.answer) &&
-    scorePuzzle(puzzle.guesses, puzzle.results, puzzle.answer) <= maxScore;
-}
-
-// Keeps retrying the SAME answer word (new guess path each time, since seed+1 barely
-// shifts the RNG's first draw but reshuffles everything after it) for up to
-// MAX_TRIES_PER_WORD attempts before giving up and letting the next unforced draw
-// pick a new word — by then the seed has advanced well past one answer-word's ~124-wide
-// RNG bucket, so a new word is all but guaranteed.
-function generateAcceptedPuzzle(seed, maxScore) {
-  let puzzle = generatePuzzle(seed);
-  let stickyAnswer = puzzle.answer;
-  let triesOnWord = 1;
-  while (!isPuzzleAccepted(puzzle, maxScore)) {
-    seed = (seed % 2147483646) + 1;
-    if (triesOnWord >= MAX_TRIES_PER_WORD) {
-      puzzle = generatePuzzle(seed);
-      stickyAnswer = puzzle.answer;
-      triesOnWord = 1;
-    } else {
-      puzzle = generatePuzzle(seed, stickyAnswer);
-      triesOnWord++;
-    }
-  }
-  return puzzle;
 }
 
 
@@ -767,7 +572,7 @@ function prefetchNextFreePuzzle() {
   prefetchInProgress = true;
   setTimeout(() => {
     const seed = Math.floor(Math.random() * 2147483646) + 1;
-    prefetchedPuzzle = generateAcceptedPuzzle(seed, MAX_PUZZLE_SCORE_FREE);
+    prefetchedPuzzle = generateAcceptedPuzzle(seed, MAX_PUZZLE_SCORE_FREE, { words: WORDS, allWords: ALL_WORDS });
     prefetchInProgress = false;
   }, 0);
 }
@@ -800,6 +605,23 @@ document.addEventListener('monthboard:change', e => {
   if (wordleCommentsMode === 'daily') showWordleComments('daily', wordleCommentsOpen);
 });
 
+// The saved puzzle for a day (see publish-daily.js), or null if there isn't one. A failed
+// request gets one more try, so a network blip doesn't drop us to the backup generator.
+async function fetchSavedWord(dayKey) {
+  if (!window.SUPABASE_URL || !window.SUPABASE_ANON_KEY) return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    if (attempt) await new Promise(r => setTimeout(r, 800));
+    try {
+      const res = await fetch(
+        `${window.SUPABASE_URL}/rest/v1/daily_words?date=eq.${dayKey}&select=word,guesses,results`,
+        { headers: { 'apikey': window.SUPABASE_ANON_KEY, 'Authorization': await authHeader() } }
+      );
+      if (res.ok) return (await res.json())[0] || null;
+    } catch {}
+  }
+  return null;
+}
+
 async function buildGame(mode) {
   const root = document.getElementById('root');
   root.innerHTML = '<div style="color:var(--text2);font-size:11px;letter-spacing:.2em;padding:80px 0">loading...</div>';
@@ -827,26 +649,21 @@ async function buildGame(mode) {
   }
 
   let puzzle = null;
-  if (mode === 'daily' && window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
-    try {
-      const res = await fetch(
-        `${window.SUPABASE_URL}/rest/v1/daily_words?date=eq.${getDayKey()}&select=word,guesses,results`,
-        { headers: { 'apikey': window.SUPABASE_ANON_KEY, 'Authorization': await authHeader() } }
-      );
-      const data = await res.json();
-      if (data?.[0]?.guesses) {
-        puzzle = { answer: data[0].word, guesses: data[0].guesses, results: data[0].results, uniqueAcrossAll: true };
-      }
-    } catch (e) {}
+  if (mode === 'daily') {
+    const saved = await fetchSavedWord(getDayKey());
+    if (saved?.guesses) {
+      puzzle = { answer: saved.word, guesses: saved.guesses, results: saved.results, uniqueAcrossAll: true };
+    }
   }
   if (!puzzle) {
     if (mode === 'free' && prefetchedPuzzle) {
       puzzle = prefetchedPuzzle;
       prefetchedPuzzle = null;
     } else {
-      const seed = mode === 'daily' ? getDaySeed() : Math.floor(Math.random() * 2147483646) + 1;
-      const maxScore = mode === 'daily' ? MAX_PUZZLE_SCORE_DAILY : MAX_PUZZLE_SCORE_FREE;
-      puzzle = generateAcceptedPuzzle(seed, maxScore);
+      const lists = { words: WORDS, allWords: ALL_WORDS };
+      puzzle = mode === 'daily'
+        ? generateDailyPuzzle(getDayKey(), lists)
+        : generateAcceptedPuzzle(Math.floor(Math.random() * 2147483646) + 1, MAX_PUZZLE_SCORE_FREE, lists);
     }
   }
   const { answer, guesses, results } = puzzle;
@@ -1099,23 +916,10 @@ let freeSession = { active: false, startTime: null, wordsSolved: 0, timerInterva
 
   const yDate = new Date(Date.now() - 5 * 60 * 60 * 1000 - 24 * 60 * 60 * 1000); // yesterday in EST
   const yKey = yDate.getUTCFullYear() * 10000 + (yDate.getUTCMonth() + 1) * 100 + yDate.getUTCDate();
-  let word = null;
-  if (window.SUPABASE_URL && window.SUPABASE_ANON_KEY) {
-    try {
-      const res = await fetch(
-        `${window.SUPABASE_URL}/rest/v1/daily_words?date=eq.${yKey}&select=word`,
-        { headers: { 'apikey': window.SUPABASE_ANON_KEY, 'Authorization': await authHeader() } }
-      );
-      const data = await res.json();
-      if (data && data[0]) word = data[0].word;
-    } catch (e) {}
-  }
-  if (!word) {
-    let seed = (yKey * 48271) % 2147483647;
-    if (seed <= 0) seed += 2147483646;
-    const rng = seededRng(seed);
-    word = WORDS[Math.floor(rng() * WORDS.length)];
-  }
+  const savedYesterday = await fetchSavedWord(yKey);
+  const word = savedYesterday
+    ? savedYesterday.word
+    : generateDailyPuzzle(yKey, { words: WORDS, allWords: ALL_WORDS }).answer;
   const el = document.getElementById('yesterday');
   if (el) el.innerHTML = 'yesterday<span class="yw">' + word.toUpperCase() + '</span>';
 })();
