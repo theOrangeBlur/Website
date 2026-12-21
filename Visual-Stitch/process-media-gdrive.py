@@ -45,6 +45,25 @@ OUTPUT_VIDEO = OUTPUT_DIR / "compilation.mp4"
 DEFAULT_IMAGE_DURATION = 2  # seconds
 CROSSFADE_DURATION = 0.5  # seconds for crossfade transitions between clips
 
+# Manual fixes for clips that come out sideways or upside down: filename ->
+# "clockwise", "counterclockwise" or "180" (the turn that makes it upright).
+# Changing an entry rebuilds that clip's month.
+ROTATIONS_FILE = SCRIPT_DIR / "rotations.json"
+ROTATIONS = json.loads(ROTATIONS_FILE.read_text()) if ROTATIONS_FILE.exists() else {}
+ROTATION_FILTERS = {'clockwise': 'transpose=1', 'counterclockwise': 'transpose=2', '180': 'hflip,vflip'}
+
+
+def rotation_filters(filename: str) -> List[str]:
+    """FFmpeg filters that turn this file upright, per rotations.json."""
+    turn = ROTATIONS.get(filename)
+    if turn is None:
+        return []
+    if turn not in ROTATION_FILTERS:
+        print(f"  WARNING: unknown rotation {turn!r} for {filename}, ignoring")
+        return []
+    print(f"  Rotating {filename} {turn}")
+    return [ROTATION_FILTERS[turn]]
+
 # FFmpeg path - check common Windows install location, fall back to PATH
 FFMPEG_WINDOWS_PATH = Path(r"C:\Users\eckma\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffmpeg.exe")
 FFPROBE_WINDOWS_PATH = Path(r"C:\Users\eckma\AppData\Local\Microsoft\WinGet\Packages\Gyan.FFmpeg_Microsoft.Winget.Source_8wekyb3d8bbwe\ffmpeg-8.0.1-full_build\bin\ffprobe.exe")
@@ -548,7 +567,7 @@ def process_image_to_video(image_path: Path, duration: float, output_path: Path,
     print(f"  Processing image: {image_path.name} ({duration}s)")
 
     # Build video filter chain
-    vf_parts = ['scale=1920:1080:force_original_aspect_ratio=decrease', 'pad=1920:1080:(ow-iw)/2:(oh-ih)/2']
+    vf_parts = rotation_filters(image_path.name) + ['scale=1920:1080:force_original_aspect_ratio=decrease', 'pad=1920:1080:(ow-iw)/2:(oh-ih)/2']
 
     # Add date overlay if creation_time provided
     if creation_time:
@@ -585,7 +604,7 @@ def standardize_video(video_path: Path, output_path: Path, creation_time: dateti
     print(f"  Processing video: {video_path.name}")
 
     # Build video filter chain
-    vf_parts = ['scale=1920:1080:force_original_aspect_ratio=decrease', 'pad=1920:1080:(ow-iw)/2:(oh-ih)/2']
+    vf_parts = rotation_filters(video_path.name) + ['scale=1920:1080:force_original_aspect_ratio=decrease', 'pad=1920:1080:(ow-iw)/2:(oh-ih)/2']
 
     # Add date overlay if creation_time provided
     if creation_time:
@@ -957,11 +976,18 @@ def get_month_manifest(bucket_name: str, month_str: str) -> Optional[dict]:
         return None
 
 
+def month_rotations(filenames: List[str]) -> dict:
+    """The rotations.json entries that apply to these files."""
+    return {f: ROTATIONS[f] for f in sorted(filenames) if f in ROTATIONS}
+
+
 def month_needs_rebuild(drive_filenames: List[str], manifest: Optional[dict]) -> bool:
-    """Check if month needs rebuilding by comparing sorted file lists."""
+    """Check if month needs rebuilding by comparing sorted file lists and rotations."""
     if manifest is None:
         return True
     if 'clips' not in manifest:  # old manifest format, missing GPS data
+        return True
+    if month_rotations(drive_filenames) != manifest.get('rotations', {}):
         return True
     return sorted(drive_filenames) != sorted(manifest.get('files', []))
 
@@ -1042,6 +1068,7 @@ def build_month_video(service, month_name: str, month_folder_id: str,
     return {
         'month': month_name,
         'files': sorted(filenames),
+        'rotations': month_rotations(filenames),
         'duration': month_duration,
         'clip_count': len(processed_clips),
         'built_at': datetime.now().isoformat(),
