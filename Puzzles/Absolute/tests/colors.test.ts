@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_COLORS, derive, hexToHsv, hsvToHex, problem, swapPlain, swapWords, tooSimilar } from '../src/ui/colors';
+import { DEFAULT_COLORS, derive, hexToHsv, HOLIDAY_COLORS, HOLIDAY_NAMES, hsvToHex, isHoliday, problem, swapPlain, swapWords, tooSimilar } from '../src/ui/colors';
 
 describe('custom colors', () => {
   it('derives shades close to the hand-picked red and blue ones', () => {
@@ -33,6 +33,12 @@ describe('custom colors', () => {
     expect(swapPlain('Red ✕: not red')).toBe('Hot ✕: not hot');
     expect(swapPlain('Tap fills blue (key 2)')).toBe('Tap fills cold (key 2)');
     expect(swapPlain('reduced bluebird')).toBe('reduced bluebird');
+  });
+
+  it('goes red and green on Christmas 2026 only', () => {
+    expect([20261224, 20261225, 20261226, 20271225].map((k) => isHoliday(k))).toEqual([false, true, false, false]);
+    expect(problem(HOLIDAY_COLORS)).toBeNull();
+    expect(swapPlain('Blue ✕: not blue, so red', HOLIDAY_NAMES)).toBe('Green ✕: not green, so red');
   });
 
   it('round-trips colors through HSV for the picker', () => {

@@ -4,10 +4,19 @@
 // Everything red/blue on the page reads CSS variables (site.css :root), so applying
 // colors means setting those variables on <body>. The solver's own text still says red/blue;
 // words are swapped only on display.
+// On the holiday (HOLIDAY_KEY) the same machinery turns the page red and green for everyone.
+
+import { dayKey } from '../core/daily';
 
 export const COLORS_KEY = 'thermo_colors';
 export const COLORS_UNLOCK = 'skin:thermo_colors';
 export const DEFAULT_COLORS: Colors = { a: '#e0463b', b: '#2f6fdc' };
+
+/** Christmas 2026 (an EST day key): the page is red and green that day, then goes back by itself. */
+export const HOLIDAY_KEY = 20261225;
+/** The green is lighter than the red, which helps colorblind players tell them apart. */
+export const HOLIDAY_COLORS: Colors = { a: '#e0463b', b: '#3dbb6c' };
+export const isHoliday = (key = dayKey()) => key === HOLIDAY_KEY;
 
 /** a takes red's place, b takes blue's. */
 export interface Colors {
@@ -75,20 +84,28 @@ export type Piece = string | { cls: 't-red' | 't-blue'; text: string };
 
 const WORDS = /\b(red|blue)\b/gi;
 
-/** Same words, renamed: red → hot, blue → cold, keeping a leading capital. */
-function rename(word: string): { cls: 't-red' | 't-blue'; text: string } {
+/** What the page calls the two colors. */
+export interface Names {
+  red: string;
+  blue: string;
+}
+export const CUSTOM_NAMES: Names = { red: 'hot', blue: 'cold' };
+export const HOLIDAY_NAMES: Names = { red: 'red', blue: 'green' };
+
+/** Same words, renamed (red → hot, blue → cold), keeping a leading capital. */
+function rename(word: string, names: Names): { cls: 't-red' | 't-blue'; text: string } {
   const red = word.toLowerCase() === 'red';
-  const text = red ? 'hot' : 'cold';
+  const text = red ? names.red : names.blue;
   return { cls: red ? 't-red' : 't-blue', text: word[0] === word[0].toUpperCase() ? text[0].toUpperCase() + text.slice(1) : text };
 }
 
 /** Splits text into plain runs and renamed color words. */
-export function swapWords(text: string): Piece[] {
+export function swapWords(text: string, names = CUSTOM_NAMES): Piece[] {
   const out: Piece[] = [];
   let last = 0;
   for (const m of text.matchAll(WORDS)) {
     if (m.index! > last) out.push(text.slice(last, m.index));
-    out.push(rename(m[0]));
+    out.push(rename(m[0], names));
     last = m.index! + m[0].length;
   }
   if (last < text.length) out.push(text.slice(last));
@@ -96,22 +113,24 @@ export function swapWords(text: string): Piece[] {
 }
 
 /** The plain-text version, for tooltips. */
-export const swapPlain = (text: string) => swapWords(text).map((p) => (typeof p === 'string' ? p : p.text)).join('');
+export const swapPlain = (text: string, names = CUSTOM_NAMES) => swapWords(text, names).map((p) => (typeof p === 'string' ? p : p.text)).join('');
 
 // ---- page ----------------------------------------------------------------------------
 
 let active = false;
 /** Is the custom palette on right now (reward owned and colors saved)? */
 export const colorsActive = () => active;
+/** The color names in use, or null for plain red and blue. */
+let shown: Names | null = null;
 
-/** Puts text into el, with the color words renamed and colored when custom colors are on. */
+/** Puts text into el, with the color words renamed and colored when custom or holiday colors are on. */
 export function setColorText(el: HTMLElement, text: string) {
   el.textContent = '';
-  if (!active) {
+  if (!shown) {
     el.textContent = text;
     return;
   }
-  for (const p of swapWords(text)) {
+  for (const p of swapWords(text, shown)) {
     if (typeof p === 'string') el.append(p);
     else el.append(Object.assign(document.createElement('span'), { className: p.cls, textContent: p.text }));
   }
@@ -121,24 +140,24 @@ export function setColorText(el: HTMLElement, text: string) {
 const RELABEL = ['.sub', '.rules', '.tool[data-tool="red"]', '.tool[data-tool="blue"]', '.tool[data-tool="xr"]', '.tool[data-tool="xb"]'];
 const originals = new Map<Element, { html: string; title: string | null }>();
 
-function relabel(on: boolean) {
+function relabel(names: Names | null) {
   for (const sel of RELABEL) {
     document.querySelectorAll<HTMLElement>(sel).forEach((el) => {
       if (!originals.has(el)) originals.set(el, { html: el.innerHTML, title: el.getAttribute('title') });
       const o = originals.get(el)!;
       el.innerHTML = o.html;
-      if (o.title !== null) el.title = on ? swapPlain(o.title) : o.title;
-      if (on) swapTextNodes(el);
+      if (o.title !== null) el.title = names ? swapPlain(o.title, names) : o.title;
+      if (names) swapTextNodes(el, names);
     });
   }
 }
 
-function swapTextNodes(root: HTMLElement) {
+function swapTextNodes(root: HTMLElement, names: Names) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
   const nodes: Text[] = [];
   while (walker.nextNode()) nodes.push(walker.currentNode as Text);
   for (const node of nodes) {
-    const pieces = swapWords(node.data);
+    const pieces = swapWords(node.data, names);
     if (pieces.every((p) => typeof p === 'string')) continue;
     // A word already inside a .t-red / .t-blue tag just needs its text changed.
     const parent = node.parentElement;
@@ -156,13 +175,15 @@ function swapTextNodes(root: HTMLElement) {
 // --accent is the page's thermometer red (tabs, buttons, the current level), so it follows hot.
 const VARS = ['--red', '--blue', '--red-text', '--blue-text', '--red-tint', '--blue-tint', '--accent', '--accent-light'];
 
-/** Applies a palette to the page, or (null) goes back to red and blue. */
+/** Applies a player's palette, or (null) goes back to red and blue: red and green on the holiday. */
 export function applyColors(c: Colors | null) {
   const body = document.body.style;
-  if (!c) {
+  const palette = c ?? (isHoliday() ? HOLIDAY_COLORS : null);
+  const names = c ? CUSTOM_NAMES : palette ? HOLIDAY_NAMES : null;
+  if (!palette) {
     for (const v of VARS) body.removeProperty(v);
   } else {
-    const [a, b] = [derive(c.a), derive(c.b)];
+    const [a, b] = [derive(palette.a), derive(palette.b)];
     body.setProperty('--red', a.base);
     body.setProperty('--blue', b.base);
     body.setProperty('--red-text', a.text);
@@ -172,9 +193,10 @@ export function applyColors(c: Colors | null) {
     body.setProperty('--accent', a.base);
     body.setProperty('--accent-light', a.text);
   }
-  if (active !== !!c) {
-    active = !!c;
-    relabel(active);
+  active = !!c;
+  if (shown !== names) {
+    shown = names;
+    relabel(names);
   }
   document.dispatchEvent(new CustomEvent('thermo:colors'));
 }
@@ -218,6 +240,7 @@ async function refreshOwned(button: HTMLElement) {
 export function initColors(button: HTMLElement) {
   button.addEventListener('click', () => openPicker());
   document.addEventListener('unlocks:changed', () => refreshOwned(button));
+  applyColors(null); // holiday colors right away, before the reward check answers
   refreshOwned(button);
 }
 
@@ -321,7 +344,7 @@ function colorEditor(onChange: (hex: string) => void) {
 export function openPicker() {
   if (!owned || document.querySelector('.colors-overlay')) return;
   const before = active ? savedColors() : null;
-  const draft: Colors = { ...(before ?? DEFAULT_COLORS) };
+  const draft: Colors = { ...(before ?? (isHoliday() ? HOLIDAY_COLORS : DEFAULT_COLORS)) };
 
   const overlay = el('div', 'colors-overlay');
   const box = el('div', 'colors-box');
@@ -382,7 +405,7 @@ export function openPicker() {
     storeColors(draft);
     close({ ...draft });
   });
-  const reset = el('button', 'pill', 'Reset to red & blue');
+  const reset = el('button', 'pill', `Reset to red & ${isHoliday() ? 'green' : 'blue'}`);
   reset.addEventListener('click', () => {
     storeColors(null);
     close(null);
